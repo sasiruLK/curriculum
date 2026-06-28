@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Curriculum Mind Map</title>
+  <style>
+    /* ── RESET ─────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── LAYOUT SKELETON — colours injected at runtime via CSS vars ── */
+    :root {
+      --bg:            #0a0f1e;
+      --font:          system-ui, sans-serif;
+      --node-w:        260px;
+      --node-h:        44px;
+      --radius:        10px;
+      --selected-glow: rgba(124,58,237,0.6);
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: var(--font);
+      color: #f1f5f9;
+    }
+
+    /* ── VIEWPORT ───────────────────────────────────────────────────── */
+    #viewport {
+      position: fixed; inset: 0;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none; -webkit-user-select: none;
+    }
+    #viewport.dragging { cursor: grabbing; }
+
+    #surface {
+      position: absolute; top: 0; left: 0;
+      width: 0; height: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    /* ── SVG EDGES ──────────────────────────────────────────────────── */
+    #svg-canvas {
+      position: absolute; top: 0; left: 0;
+      width: 60000px; height: 60000px;
+      pointer-events: none; overflow: visible;
+    }
+    .edge-path {
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      transition: opacity 0.2s;
+    }
+
+    /* ── NODES ──────────────────────────────────────────────────────── */
+    #nodes-layer { position: absolute; top: 0; left: 0; }
+
+    .node {
+      position: absolute;
+      width: var(--node-w);
+      display: flex; align-items: center; gap: 8px;
+      padding: 0 14px;
+      border-radius: var(--radius);
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      transition:
+        opacity 0.25s ease,
+        transform 0.3s cubic-bezier(.16,1,.3,1),
+        box-shadow 0.2s, filter 0.2s;
+      will-change: transform;
+      overflow: hidden;
+    }
+    .node:hover    { filter: brightness(1.18); box-shadow: 0 0 14px rgba(255,255,255,0.08); }
+    .node.selected { box-shadow: 0 0 0 2.5px #fff, 0 0 22px var(--selected-glow); filter: brightness(1.22); z-index: 10; }
+    .node.hidden-node { opacity: 0; pointer-events: none; }
+
+    .node-label {
+      flex: 1;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: inherit;
+      line-height: 1.35;
+      word-break: break-word;
+      pointer-events: none;
+    }
+    .node.d0 .node-label { font-size: 14.5px; font-weight: 700; }
+    .node.d1 .node-label { font-size: 13px;   font-weight: 600; }
+
+    .toggle-icon {
+      flex-shrink: 0;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.12);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; color: #fff;
+      transition: transform 0.25s ease, background 0.2s;
+      pointer-events: none;
+    }
+    .node:hover .toggle-icon { background: rgba(255,255,255,0.22); }
+
+    /* ── HUD ────────────────────────────────────────────────────────── */
+    .hud {
+      position: fixed; bottom: 24px; right: 24px;
+      display: flex; flex-direction: column; gap: 8px;
+      z-index: 100;
+    }
+    .hud-btn {
+      width: 42px; height: 42px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255,255,255,0.15);
+      background: rgba(17,24,39,0.92);
+      color: #f1f5f9; font-size: 17px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      backdrop-filter: blur(10px);
+      transition: background 0.15s, transform 0.1s;
+    }
+    .hud-btn:hover  { background: rgba(124,58,237,0.35); transform: scale(1.08); }
+    .hud-btn:active { transform: scale(0.94); }
+
+    /* ── THEME SWITCHER PANEL ───────────────────────────────────────── */
+    #theme-panel {
+      position: fixed; top: 16px; right: 16px;
+      background: rgba(15,20,35,0.92);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px; padding: 14px 16px;
+      backdrop-filter: blur(12px); z-index: 100;
+      min-width: 160px;
+    }
+    #theme-panel h3 {
+      font-size: 10px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.12em;
+      color: #64748b; margin-bottom: 10px;
+    }
+    .theme-btn {
+      display: flex; align-items: center; gap: 9px;
+      width: 100%; padding: 7px 10px;
+      border-radius: 8px; border: 1px solid transparent;
+      background: transparent; color: #cbd5e1;
+      font-size: 12.5px; cursor: pointer; text-align: left;
+      transition: background 0.15s, border-color 0.15s;
+      font-family: inherit;
+    }
+    .theme-btn:hover  { background: rgba(255,255,255,0.06); }
+    .theme-btn.active { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.2); color: #fff; }
+    .theme-swatch {
+      width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0;
+    }
+
+    /* ── LEGEND ─────────────────────────────────────────────────────── */
+    #legend {
+      position: fixed; top: 16px; left: 16px;
+      background: rgba(15,20,35,0.88);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px; padding: 14px 18px;
+      backdrop-filter: blur(10px); z-index: 100; pointer-events: none;
+    }
+    #legend h3 { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #64748b; margin-bottom: 10px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11px; color: #94a3b8; }
+    .legend-dot  { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+
+    /* ── ZOOM LABEL ─────────────────────────────────────────────────── */
+    #zoom-label {
+      position: fixed; bottom: 24px; left: 24px;
+      font-size: 12px; color: #64748b;
+      background: rgba(15,20,35,0.78);
+      border: 1px solid rgba(255,255,255,0.07);
+      padding: 6px 12px; border-radius: 20px;
+      backdrop-filter: blur(8px);
+      pointer-events: none; z-index: 100;
+    }
+
+    /* ── TOOLTIP ────────────────────────────────────────────────────── */
+    #tooltip {
+      position: fixed; z-index: 200; pointer-events: none;
+      background: rgba(15,20,35,0.95);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px; padding: 7px 12px;
+      font-size: 12px; color: #e2e8f0;
+      max-width: 260px; line-height: 1.45;
+      backdrop-filter: blur(8px);
+      opacity: 0; transition: opacity 0.15s;
+    }
+    #tooltip.show { opacity: 1; }
+
+    /* ── LOADER ─────────────────────────────────────────────────────── */
+    #loader {
+      position: fixed; inset: 0; z-index: 500;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; background: var(--bg);
+      transition: opacity 0.4s;
+    }
+    #loader.out { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 36px; height: 36px;
+      border: 3px solid rgba(124,58,237,0.2);
+      border-top-color: #7c3aed;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loader p { font-size: 13px; color: #64748b; }
+
+    /* ── ERROR ──────────────────────────────────────────────────────── */
+    #error-screen {
+      display: none; position: fixed; inset: 0; z-index: 400;
+      align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.65);
+    }
+    #error-screen.show { display: flex; }
+    .err-box {
+      background: #1a1a2e; border: 1px solid #ef4444;
+      border-radius: 14px; padding: 30px 36px;
+      max-width: 500px; text-align: center;
+    }
+    .err-box h3 { color: #f87171; font-size: 1.05rem; margin-bottom: 10px; }
+    .err-box p  { font-size: 13px; color: #cbd5e1; line-height: 1.65; margin-top: 8px; }
+    .err-box code { background: #0f172a; padding: 2px 7px; border-radius: 4px; font-size: 11.5px; }
+
+    /* ── SR ONLY ────────────────────────────────────────────────────── */
+    .sr-only {
+      position: absolute; width: 1px; height: 1px;
+      padding: 0; margin: -1px; overflow: hidden;
+      clip: rect(0,0,0,0); border: 0;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Loader -->
+<div id="loader"><div class="spinner"></div><p id="loader-msg">Loading files…</p></div>
+
+<!-- Error -->
+<div id="error-screen">
+  <div class="err-box">
+    <h3>⚠ Failed to load a required file</h3>
+    <p id="error-msg">Unknown error.</p>
+    <p style="margin-top:14px;font-size:11px;color:#475569;">
+      Make sure <code>curriculum.json</code> and <code>theme.json</code> are in the
+      <strong>same folder</strong> as <code>index.html</code>, then serve the site from
+      a local or hosted web server such as <strong>Vercel</strong>.
+    </p>
+  </div>
+</div>
+
+<!-- Tooltip -->
+<div id="tooltip"></div>
+
+<!-- Legend — rebuilt dynamically from theme -->
+<div id="legend"><h3>Depth key</h3><div id="legend-rows"></div></div>
+
+<!-- Theme switcher — populated from theme.json presets -->
+<div id="theme-panel">
+  <h3>Theme</h3>
+  <div id="theme-buttons"></div>
+</div>
+
+<!-- Canvas -->
+<div id="viewport">
+  <div id="surface">
+    <svg id="svg-canvas" aria-hidden="true"><g id="edge-group"></g></svg>
+    <div id="nodes-layer"></div>
+  </div>
+</div>
+
+<!-- HUD -->
+<div class="hud" role="group" aria-label="Map controls">
+  <button class="hud-btn" id="btn-expand-all"   title="Expand all">⊞</button>
+  <button class="hud-btn" id="btn-collapse-all" title="Collapse all">⊟</button>
+  <button class="hud-btn" id="btn-zoom-in"      title="Zoom in">+</button>
+  <button class="hud-btn" id="btn-zoom-out"     title="Zoom out">−</button>
+  <button class="hud-btn" id="btn-center"       title="Re-centre">⌖</button>
+</div>
+
+<div id="zoom-label">Zoom: 100%</div>
+<div id="sr-tree" class="sr-only" aria-live="polite"></div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════════
+   MIND MAP ENGINE
+   — reads curriculum.json  (content)
+   — reads theme.json       (all visual config + presets)
+   — applies chosen preset via CSS custom properties at runtime
+   — theme switcher in the panel lets you change without reloading
+═══════════════════════════════════════════════════════════════════════ */
+
+/* ── GLOBALS ─────────────────────────────────────────────────────── */
+let CFG = {};          // layout + zoom, from theme.json
+let THEME = {};        // active preset object
+let THEME_JSON = {};   // full theme.json
+let RAW_TREE  = null;  // parsed curriculum.json
+
+const CANVAS_OFF = 20000;  // virtual canvas origin offset
+
+const S = {
+  zoom:     0.82,
+  panX:     0,
+  panY:     0,
+  dragging: false,
+  dSX: 0, dSY: 0,
+  expanded: new Set(['root']),
+  nodes:    new Map(),
+  selected: 'root',
+};
+
+const EL = {
+  viewport:    document.getElementById('viewport'),
+  surface:     document.getElementById('surface'),
+  edgeGroup:   document.getElementById('edge-group'),
+  nodesLayer:  document.getElementById('nodes-layer'),
+  zoomLabel:   document.getElementById('zoom-label'),
+  tooltip:     document.getElementById('tooltip'),
+  loader:      document.getElementById('loader'),
+  loaderMsg:   document.getElementById('loader-msg'),
+  errorScreen: document.getElementById('error-screen'),
+  errorMsg:    document.getElementById('error-msg'),
+  legendRows:  document.getElementById('legend-rows'),
+  themePanel:  document.getElementById('theme-buttons'),
+  srTree:      document.getElementById('sr-tree'),
+};
+
+/* ── BOOT ────────────────────────────────────────────────────────── */
+window.addEventListener('DOMContentLoaded', async () => {
+  try {
+    EL.loaderMsg.textContent = 'Loading theme…';
+    const [tRes, cRes] = await Promise.all([
+      fetch('./theme.json'),
+      fetch('./curriculum.json'),
+    ]);
+
+    if (!tRes.ok) throw new Error(`theme.json → HTTP ${tRes.status}`);
+    if (!cRes.ok) throw new Error(`curriculum.json → HTTP ${cRes.status}`);
+
+    EL.loaderMsg.textContent = 'Parsing data…';
+    THEME_JSON = await tRes.json();
+    RAW_TREE   = await cRes.json();
+
+    // Apply preset chosen in theme.json
+    applyPreset(THEME_JSON.preset || 'dark-violet');
+    buildThemePanel();
+
+    EL.loaderMsg.textContent = 'Building map…';
+    // Small tick so the loader text updates visibly
+    await tick();
+
+    buildMap();
+
+    EL.loader.classList.add('out');
+    setTimeout(() => { EL.loader.style.display = 'none'; }, 450);
+
+  } catch (err) {
+    EL.loader.style.display = 'none';
+    EL.errorMsg.textContent = err.message;
+    EL.errorScreen.classList.add('show');
+  }
+});
+
+function tick() { return new Promise(r => setTimeout(r, 30)); }
+
+/* ── APPLY PRESET ────────────────────────────────────────────────── */
+function applyPreset(presetName) {
+  const presets = THEME_JSON.presets || {};
+  const p = presets[presetName] || presets['dark-violet'];
+  THEME = p;
+
+  const layout = THEME_JSON.layout || {};
+  const zoom   = THEME_JSON.zoom   || {};
+
+  CFG = {
+    nodeW:   layout.nodeWidth  || 260,
+    nodeH:   layout.nodeHeight || 44,
+    rootH:   layout.rootHeight || 56,
+    gapX:    layout.gapX       || 90,
+    gapY:    layout.gapY       || 14,
+    minZoom: zoom.min           || 0.12,
+    maxZoom: zoom.max           || 3.0,
+    initZoom: zoom.initial      || 0.82,
+  };
+
+  S.zoom = CFG.initZoom;
+
+  // Apply CSS variables
+  const root = document.documentElement;
+  root.style.setProperty('--bg',            p.bg);
+  root.style.setProperty('--font',          p.font);
+  root.style.setProperty('--selected-glow', p.selectedGlow || 'rgba(124,58,237,0.6)');
+  root.style.setProperty('--node-w',        CFG.nodeW + 'px');
+  root.style.setProperty('--node-h',        CFG.nodeH + 'px');
+  document.body.style.background = p.bg;
+
+  // Apply per-depth styles dynamically to a <style> tag
+  let css = '';
+  (p.depth || []).forEach((d, i) => {
+    const h = i === 0 ? CFG.rootH : CFG.nodeH;
+    css += `.node.d${i}{background:${d.bg};border-color:${d.border};color:${d.text};min-height:${h}px;}`;
+    css += `.edge-path.d${i}{stroke:${d.border};opacity:${p.edgeOpacity ?? 0.45};}`;
+  });
+
+  let styleTag = document.getElementById('dynamic-theme-styles');
+  if (!styleTag) {
+    styleTag = document.createElement('style');
+    styleTag.id = 'dynamic-theme-styles';
+    document.head.appendChild(styleTag);
+  }
+  styleTag.textContent = css;
+
+  // Rebuild legend
+  EL.legendRows.innerHTML = '';
+  (p.depth || []).forEach(d => {
+    const row = document.createElement('div');
+    row.className = 'legend-row';
+    row.innerHTML = `<div class="legend-dot" style="background:${d.border}"></div><span>${d.label}</span>`;
+    EL.legendRows.appendChild(row);
+  });
+}
+
+/* ── THEME SWITCHER PANEL ────────────────────────────────────────── */
+// Swatch colours for each preset (first depth border colour)
+const SWATCH = {
+  'dark-violet': '#7c3aed',
+  'ocean':       '#38bdf8',
+  'forest':      '#4ade80',
+  'sunset':      '#f472b6',
+  'mono':        '#aaaaaa',
+  'custom':      '#94a3b8',
+};
+const PRESET_LABELS = {
+  'dark-violet': 'Dark Violet',
+  'ocean':       'Ocean',
+  'forest':      'Forest',
+  'sunset':      'Sunset',
+  'mono':        'Monochrome',
+  'custom':      'Custom',
+};
+
+let activePreset = '';
+
+function buildThemePanel() {
+  EL.themePanel.innerHTML = '';
+  const presets = THEME_JSON.presets || {};
+  Object.keys(presets).forEach(key => {
+    // Get swatch from first depth border, or fallback map
+    const borderColor = presets[key]?.depth?.[0]?.border || SWATCH[key] || '#888';
+    const label = PRESET_LABELS[key] || key;
+
+    const btn = document.createElement('button');
+    btn.className   = 'theme-btn';
+    btn.dataset.key = key;
+    btn.innerHTML   = `<span class="theme-swatch" style="background:${borderColor}"></span>${label}`;
+    btn.addEventListener('click', () => switchTheme(key));
+    EL.themePanel.appendChild(btn);
+  });
+  markActiveBtn(THEME_JSON.preset || 'dark-violet');
+}
+
+function switchTheme(key) {
+  applyPreset(key);
+  markActiveBtn(key);
+  // Re-apply node styles without full rebuild (DOM stays, CSS updates)
+  S.nodes.forEach((m, id) => {
+    const el = document.getElementById(`n-${id}`);
+    if (!el) return;
+    // depth class drives all colour — just re-render
+  });
+  layout();
+}
+
+function markActiveBtn(key) {
+  activePreset = key;
+  EL.themePanel.querySelectorAll('.theme-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.key === key);
+  });
+}
+
+/* ── BUILD MAP (run once, or after full data change) ─────────────── */
+function buildMap() {
+  S.nodes.clear();
+  S.expanded = new Set(['root']);
+  S.selected = 'root';
+  EL.nodesLayer.innerHTML = '';
+  EL.edgeGroup.innerHTML  = '';
+
+  flattenTree(RAW_TREE, null, 0);
+  buildDOM(RAW_TREE, 0);
+  wireEvents();
+  layout();
+  centreRoot(false);
+}
+
+/* ── FLATTEN TREE ────────────────────────────────────────────────── */
+function flattenTree(node, parentId, depth) {
+  S.nodes.set(node.id, {
+    id:       node.id,
+    text:     node.text,
+    parentId: parentId,
+    depth:    depth,
+    childIds: (node.children || []).map(c => c.id),
+    w: CFG.nodeW,
+    h: depth === 0 ? CFG.rootH : CFG.nodeH,
+    x: 0, y: 0,
+  });
+  (node.children || []).forEach(c => flattenTree(c, node.id, depth + 1));
+}
+
+/* ── BUILD DOM ───────────────────────────────────────────────────── */
+function buildDOM(node, depth) {
+  const meta = S.nodes.get(node.id);
+  const div  = document.createElement('div');
+
+  div.id           = `n-${node.id}`;
+  div.dataset.id   = node.id;
+  div.className    = `node d${Math.min(depth, 5)}`;
+  div.tabIndex     = 0;
+  div.setAttribute('role', 'treeitem');
+
+  const lbl = document.createElement('span');
+  lbl.className   = 'node-label';
+  lbl.textContent = node.text;
+  div.appendChild(lbl);
+
+  if (meta.childIds.length > 0) {
+    const ic = document.createElement('span');
+    ic.className   = 'toggle-icon';
+    ic.textContent = '›';
+    ic.style.transform = S.expanded.has(node.id) ? 'rotate(90deg)' : 'rotate(0)';
+    div.appendChild(ic);
+  }
+
+  EL.nodesLayer.appendChild(div);
+  (node.children || []).forEach(c => buildDOM(c, depth + 1));
+}
+
+/* ── LAYOUT ENGINE ───────────────────────────────────────────────── */
+function layout() {
+  const sh = new Map();
+
+  function measure(id) {
+    const m = S.nodes.get(id);
+    if (!m) return 0;
+    if (!S.expanded.has(id) || m.childIds.length === 0) { sh.set(id, m.h); return m.h; }
+    let total = m.childIds.reduce((a, cid) => a + measure(cid), 0);
+    total += (m.childIds.length - 1) * CFG.gapY;
+    const v = Math.max(m.h, total);
+    sh.set(id, v); return v;
+  }
+
+  function place(id, x, baseY) {
+    const m = S.nodes.get(id);
+    if (!m) return;
+    const alloc = sh.get(id) || m.h;
+    m.x = x;
+    m.y = baseY + (alloc - m.h) / 2;
+    if (S.expanded.has(id) && m.childIds.length > 0) {
+      let cy  = baseY;
+      const nx = x + CFG.nodeW + CFG.gapX;
+      m.childIds.forEach(cid => {
+        place(cid, nx, cy);
+        cy += (sh.get(cid) || 0) + CFG.gapY;
+      });
+    }
+  }
+
+  measure('root');
+  place('root', CANVAS_OFF, CANVAS_OFF);
+  render();
+}
+
+/* ── RENDER ──────────────────────────────────────────────────────── */
+function render() {
+  let paths = '';
+
+  S.nodes.forEach(m => {
+    const el = document.getElementById(`n-${m.id}`);
+    if (!el) return;
+
+    const vis = isVisible(m.id);
+
+    if (vis) {
+      el.classList.remove('hidden-node');
+      el.style.transform = `translate3d(${m.x}px,${m.y}px,0)`;
+      el.setAttribute('aria-expanded', S.expanded.has(m.id));
+
+      const ic = el.querySelector('.toggle-icon');
+      if (ic) ic.style.transform = S.expanded.has(m.id) ? 'rotate(90deg)' : 'rotate(0)';
+
+      if (m.parentId) {
+        const pm = S.nodes.get(m.parentId);
+        if (pm && isVisible(m.parentId) && S.expanded.has(m.parentId)) {
+          const sx  = pm.x + pm.w;
+          const sy  = pm.y + pm.h / 2;
+          const ex  = m.x;
+          const ey  = m.y + m.h / 2;
+          const mid = Math.max(20, (ex - sx) * 0.42);
+          const dc  = Math.min(pm.depth, 5);
+          paths += `<path class="edge-path d${dc}" d="M${sx},${sy} C${sx+mid},${sy} ${ex-mid},${ey} ${ex},${ey}"/>`;
+        }
+      }
+    } else {
+      el.classList.add('hidden-node');
+      if (m.parentId) {
+        const pm = S.nodes.get(m.parentId);
+        if (pm) el.style.transform = `translate3d(${pm.x}px,${pm.y + (pm.h - m.h) / 2}px,0)`;
+      }
+    }
+  });
+
+  EL.edgeGroup.innerHTML = paths;
+}
+
+function isVisible(id) {
+  if (id === 'root') return true;
+  let pid = S.nodes.get(id)?.parentId;
+  while (pid) {
+    if (!S.expanded.has(pid)) return false;
+    pid = S.nodes.get(pid)?.parentId;
+  }
+  return true;
+}
+
+/* ── TRANSFORM ───────────────────────────────────────────────────── */
+function applyTransform(anim = false) {
+  if (anim) {
+    EL.surface.style.transition = 'transform 0.55s cubic-bezier(.16,1,.3,1)';
+    setTimeout(() => { EL.surface.style.transition = ''; }, 580);
+  }
+  EL.surface.style.transform = `translate3d(${S.panX}px,${S.panY}px,0) scale(${S.zoom})`;
+  EL.zoomLabel.textContent   = `Zoom: ${Math.round(S.zoom * 100)}%`;
+}
+
+function doZoom(factor, mx, my) {
+  const old = S.zoom;
+  const nz  = Math.min(CFG.maxZoom, Math.max(CFG.minZoom, old * factor));
+  if (nz === old) return;
+  const cx = mx ?? EL.viewport.clientWidth  / 2;
+  const cy = my ?? EL.viewport.clientHeight / 2;
+  const wx = (cx - S.panX) / old;
+  const wy = (cy - S.panY) / old;
+  S.zoom = nz;
+  S.panX = cx - wx * nz;
+  S.panY = cy - wy * nz;
+  applyTransform();
+}
+
+function centreRoot(anim = true) {
+  const r  = S.nodes.get('root');
+  if (!r) return;
+  S.zoom = CFG.initZoom;
+  S.panX = EL.viewport.clientWidth  * 0.08 - r.x * S.zoom;
+  S.panY = EL.viewport.clientHeight * 0.5  - (r.y + r.h / 2) * S.zoom;
+  applyTransform(anim);
+}
+
+/* ── EXPAND / COLLAPSE ───────────────────────────────────────────── */
+function toggle(id) {
+  if (S.expanded.has(id)) {
+    const closeAll = nid => {
+      S.expanded.delete(nid);
+      S.nodes.get(nid)?.childIds.forEach(closeAll);
+    };
+    closeAll(id);
+    if (id === 'root') S.expanded.add('root');
+  } else {
+    S.expanded.add(id);
+  }
+  layout();
+  nudgeIntoView(id);
+  updateSR();
+}
+
+function expandAll()   { S.nodes.forEach((_, id) => S.expanded.add(id)); layout(); updateSR(); }
+function collapseAll() { S.expanded.clear(); S.expanded.add('root'); layout(); centreRoot(true); updateSR(); }
+
+function nudgeIntoView(id) {
+  const m = S.nodes.get(id);
+  if (!m.childIds.length) return;
+  const pad = 64;
+  let minY = Infinity, maxY = -Infinity, maxX = -Infinity;
+  m.childIds.forEach(cid => {
+    const c = S.nodes.get(cid);
+    if (!c) return;
+    if (c.y < minY) minY = c.y;
+    if (c.y + c.h > maxY) maxY = c.y + c.h;
+    if (c.x + c.w > maxX) maxX = c.x + c.w;
+  });
+  const sTop    = minY * S.zoom + S.panY;
+  const sBottom = maxY * S.zoom + S.panY;
+  const sRight  = maxX * S.zoom + S.panX;
+  const vH = EL.viewport.clientHeight;
+  const vW = EL.viewport.clientWidth;
+  let dy = 0, dx = 0;
+  if (sBottom > vH - pad) dy = (vH - pad) - sBottom;
+  if (sTop + dy < pad)    dy = pad - sTop;
+  if (sRight > vW - pad)  dx = (vW - pad) - sRight;
+  if (dx || dy) {
+    S.panX += dx; S.panY += dy;
+    EL.surface.style.transition = 'transform 0.45s cubic-bezier(.16,1,.3,1)';
+    applyTransform();
+    setTimeout(() => { EL.surface.style.transition = ''; }, 480);
+  }
+}
+
+/* ── SELECTION ───────────────────────────────────────────────────── */
+function select(id) {
+  document.getElementById(`n-${S.selected}`)?.classList.remove('selected');
+  S.selected = id;
+  document.getElementById(`n-${id}`)?.classList.add('selected');
+}
+
+/* ── TOOLTIP ─────────────────────────────────────────────────────── */
+function showTip(text, x, y) {
+  EL.tooltip.textContent = text;
+  EL.tooltip.style.left  = `${x + 14}px`;
+  EL.tooltip.style.top   = `${y - 10}px`;
+  EL.tooltip.classList.add('show');
+}
+function moveTip(x, y) {
+  EL.tooltip.style.left = `${x + 14}px`;
+  EL.tooltip.style.top  = `${y - 10}px`;
+}
+function hideTip() { EL.tooltip.classList.remove('show'); }
+
+/* ── EVENTS ──────────────────────────────────────────────────────── */
+function wireEvents() {
+  /* Click nodes */
+  EL.nodesLayer.addEventListener('click', e => {
+    const el = e.target.closest('.node');
+    if (!el) return;
+    select(el.dataset.id);
+    toggle(el.dataset.id);
+  });
+
+  /* Tooltip */
+  EL.nodesLayer.addEventListener('mouseover', e => {
+    const el = e.target.closest('.node');
+    if (!el) return;
+    const m = S.nodes.get(el.dataset.id);
+    if (m.childIds.length) {
+      const tip = S.expanded.has(el.dataset.id)
+        ? `Collapse  (${m.childIds.length} child${m.childIds.length > 1 ? 'ren' : ''})`
+        : `Expand  (${m.childIds.length} child${m.childIds.length > 1 ? 'ren' : ''})`;
+      showTip(tip, e.clientX, e.clientY);
+    }
+  });
+  EL.nodesLayer.addEventListener('mousemove', e => { if (EL.tooltip.classList.contains('show')) moveTip(e.clientX, e.clientY); });
+  EL.nodesLayer.addEventListener('mouseout',  hideTip);
+
+  /* Pan */
+  EL.viewport.addEventListener('mousedown', e => {
+    if (e.target.closest('.node') || e.target.closest('.hud-btn') || e.target.closest('#theme-panel')) return;
+    S.dragging = true; EL.viewport.classList.add('dragging');
+    S.dSX = e.clientX - S.panX; S.dSY = e.clientY - S.panY;
+  });
+  window.addEventListener('mousemove', e => {
+    if (!S.dragging) return;
+    S.panX = e.clientX - S.dSX; S.panY = e.clientY - S.dSY;
+    applyTransform();
+  });
+  window.addEventListener('mouseup', () => { S.dragging = false; EL.viewport.classList.remove('dragging'); });
+
+  /* Scroll-zoom */
+  EL.viewport.addEventListener('wheel', e => {
+    e.preventDefault();
+    const f = e.ctrlKey ? Math.exp(-e.deltaY * 0.008) : (e.deltaY < 0 ? 1.08 : 0.925);
+    const r = EL.viewport.getBoundingClientRect();
+    doZoom(f, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  /* Touch */
+  let t0d = 0, t0z = 1, tPan = false;
+  EL.viewport.addEventListener('touchstart', e => {
+    if (e.target.closest('.node') || e.target.closest('.hud-btn')) return;
+    if (e.touches.length === 1) { tPan = true; S.dSX = e.touches[0].clientX - S.panX; S.dSY = e.touches[0].clientY - S.panY; }
+    else if (e.touches.length === 2) { tPan = false; t0d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); t0z = S.zoom; }
+  }, { passive: true });
+  EL.viewport.addEventListener('touchmove', e => {
+    if (tPan && e.touches.length === 1) { S.panX = e.touches[0].clientX - S.dSX; S.panY = e.touches[0].clientY - S.dSY; applyTransform(); }
+    else if (e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      doZoom((d / t0d) / (S.zoom / t0z), mx, my);
+    }
+  }, { passive: true });
+  EL.viewport.addEventListener('touchend', () => { tPan = false; t0d = 0; });
+
+  /* HUD */
+  document.getElementById('btn-expand-all').addEventListener('click',   expandAll);
+  document.getElementById('btn-collapse-all').addEventListener('click', collapseAll);
+  document.getElementById('btn-zoom-in').addEventListener('click',      () => doZoom(1.25));
+  document.getElementById('btn-zoom-out').addEventListener('click',     () => doZoom(0.8));
+  document.getElementById('btn-center').addEventListener('click',       () => centreRoot(true));
+
+  /* Keyboard */
+  EL.nodesLayer.addEventListener('keydown', e => {
+    const el = e.target.closest('.node');
+    if (!el) return;
+    const id = el.dataset.id;
+    const m  = S.nodes.get(id);
+    switch (e.key) {
+      case 'Enter': case ' ': e.preventDefault(); toggle(id); break;
+      case 'ArrowRight': e.preventDefault(); if (S.expanded.has(id) && m.childIds[0]) focusNode(m.childIds[0]); break;
+      case 'ArrowLeft':  e.preventDefault(); if (m.parentId) focusNode(m.parentId); break;
+      case 'ArrowDown':  e.preventDefault(); siblingNav(id, +1); break;
+      case 'ArrowUp':    e.preventDefault(); siblingNav(id, -1); break;
+    }
+  });
+
+  window.addEventListener('resize', () => { layout(); centreRoot(false); });
+}
+
+function focusNode(id) { const el = document.getElementById(`n-${id}`); el?.focus(); select(id); }
+function siblingNav(id, dir) {
+  const m   = S.nodes.get(id);
+  if (!m.parentId) return;
+  const sib = S.nodes.get(m.parentId).childIds;
+  const idx = sib.indexOf(id) + dir;
+  if (idx >= 0 && idx < sib.length) focusNode(sib[idx]);
+}
+
+/* ── SCREEN READER ───────────────────────────────────────────────── */
+function updateSR() {
+  if (!RAW_TREE) return;
+  function mk(n) {
+    const open = S.expanded.has(n.id);
+    let s = `<li role="treeitem" aria-expanded="${open}"><span>${n.text}</span>`;
+    if (n.children?.length && open) s += `<ul role="group">${n.children.map(mk).join('')}</ul>`;
+    return s + '</li>';
+  }
+  EL.srTree.innerHTML = `<ul role="tree">${mk(RAW_TREE)}</ul>`;
+}
+</script>
+</body>
+</html>
